@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const apiOrigin = 'https://midnight-prints-for-two.l-zheli.chatgpt.site';
+  const apiOrigin = 'https://six-color-rainbow-wall-api.pages.dev';
   const scope = location.pathname.replace(/\/index\.html$/, '/').replace(/\/?$/, '/');
   const prefix = 'photo-wall:' + scope + ':';
   const keyPattern = /^[A-Za-z0-9_-]{43}$/;
