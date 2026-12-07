@@ -1,0 +1,15 @@
+@font-face {
+  font-family: WallPen;
+  src: url('./pen.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: WallBrush;
+  src: url('./brush.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: WallPlayful;
+  src: url('./playful.woff2') format('woff2');
+  font-display: swap;
+}

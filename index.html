@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src https://midnight-prints-for-two.l-zheli.chatgpt.site; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1b18">
+  <meta name="referrer" content="no-referrer">
+  <title>我们的照片墙</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./fonts/fonts.css">
+  <link rel="stylesheet" href="./wall.css">
+  <script src="./pages.js" defer></script>
+  <script src="./wall.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="mast-inner">
+      <div class="brand"><span class="brand-disc" aria-hidden="true"></span><h1>我们的照片墙</h1></div>
+      <div class="wall-actions">
+        <button id="select-photos" class="select-button" type="button" aria-controls="months" aria-pressed="false" hidden>选择照片</button>
+        <button class="add-button" id="open-add" type="button"><span aria-hidden="true" class="plus"></span>添加照片</button>
+        <button id="delete-photos" class="delete-button" type="button" hidden disabled>删除照片</button>
+      </div>
+    </div>
+  </header>
+  <main class="wall">
+    <div id="months" class="months" aria-label="按月份排列的照片"></div>
+    <section class="state" id="state" aria-live="polite">
+      <div class="record-art" aria-hidden="true">
+        <div class="record"><i></i></div>
+        <div class="sleeve"><div class="sleeve-cover"><div class="sleeve-sun"></div><div class="sleeve-land"></div></div><div class="sleeve-margin"></div></div>
+      </div>
+      <h2 id="state-title">正在打开照片墙…</h2>
+      <p id="state-copy"></p>
+      <button type="button" class="add-button" id="pages-login" hidden>登录照片墙</button>
+    </section>
+  </main>
+  <dialog id="add-dialog" aria-labelledby="dialog-title">
+    <form id="photo-form">
+      <div class="dialog-head"><h2 id="dialog-title">添加照片</h2><button type="button" class="close" id="cancel" aria-label="关闭">×</button></div>
+      <label class="picker" id="picker">
+        <input id="file" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+        <img class="preview" id="preview" alt="" hidden>
+        <span class="pick-inner"><span class="picture-icon" aria-hidden="true"></span><strong id="pick-label">选择一张照片</strong><span id="pick-note">JPG、PNG 或 WebP · 超过 8 MB 将压缩</span></span>
+      </label>
+      <div class="date-row">
+        <label class="field">年份<input id="year" type="number" name="year" step="1" min="1000" max="9999" inputmode="numeric" required></label>
+        <label class="field">月份<span class="select-shell"><select id="month" name="month"></select></span></label>
+      </div>
+      <label class="field">照片名称<input id="title" name="title" type="text" maxlength="80" placeholder="给这个瞬间起个名字" required></label>
+      <fieldset class="fonts">
+        <legend>题字字体</legend>
+        <div class="font-options">
+          <label class="font-option"><input type="radio" name="font" value="pen" checked><span class="font-pen">手写</span></label>
+          <label class="font-option"><input type="radio" name="font" value="brush"><span class="font-brush">毛笔</span></label>
+          <label class="font-option"><input type="radio" name="font" value="playful"><span class="font-playful">俏皮</span></label>
+        </div>
+      </fieldset>
+      <p id="form-error" class="form-error" role="alert" hidden></p>
+      <button class="save-button" type="submit" id="save">贴到照片墙</button>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-summary">
+    <div class="delete-content">
+      <h2 id="delete-heading">删除照片？</h2>
+      <p id="delete-summary"></p>
+      <p id="delete-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="keep-photos" autofocus>取消</button>
+        <button type="button" id="confirm-delete" class="delete-button">确认删除</button>
+      </div>
+    </div>
+  </dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <noscript>请开启 JavaScript 以查看和添加照片。</noscript>
+</body>
+</html>
