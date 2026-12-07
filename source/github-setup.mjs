@@ -107,6 +107,9 @@ function gDer(tag, bytes) {
 }
 async function gJwt(env, app) {
   const pem = await gCrypt(env,'decrypt',app.secret,app.app_id);
+  return gSignJwt(pem,app.app_id);
+}
+async function gSignJwt(pem,appId) {
   let der = gUn64(pem.replace(/-----[^-]+-----|\s/g,''));
   if (pem.includes('BEGIN RSA PRIVATE KEY')) {
     // GitHub returns PKCS#1. Wrap its RSA key in a PKCS#8 PrivateKeyInfo for Web Crypto.
@@ -116,7 +119,7 @@ async function gJwt(env, app) {
   const key=await crypto.subtle.importKey('pkcs8',der,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
   const now=Math.floor(Date.now()/1000);
   const header=gB64url(gEncoder.encode(JSON.stringify({alg:'RS256',typ:'JWT'})));
-  const payload=gB64url(gEncoder.encode(JSON.stringify({iat:now-60,exp:now+540,iss:app.app_id})));
+  const payload=gB64url(gEncoder.encode(JSON.stringify({iat:now-60,exp:now+540,iss:appId})));
   const signed=header+'.'+payload;
   return signed+'.'+gB64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,gEncoder.encode(signed)));
 }
@@ -209,9 +212,48 @@ function gRetryConversion(error) {
   return new Response(html,{status:429, headers:{...gSecurity,...gRetryHeaders(error),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"}});
 }
 function gInstallation(slug,state) { return 'https://github.com/apps/'+encodeURIComponent(slug)+'/installations/new?state='+state; }
-async function gStart(req,env,url,session) {
-  if (!env.BACKUP_CIPHER_KEY) gFail(503,'仓库连接还未配置。');
-  let cookie;
+
+function gConfiguredArchive(env) {
+  if (!env.ARCHIVE_APP_CONFIG) return null;
+  let config;
+  try {config=typeof env.ARCHIVE_APP_CONFIG==='string' ? JSON.parse(env.ARCHIVE_APP_CONFIG) : env.ARCHIVE_APP_CONFIG;} catch {}
+  const ids=[config?.app_id,config?.installation,config?.repo_id];
+  if (!ids.every(id=>Number.isSafeInteger(id)&&id>0) || typeof config?.slug!=='string' || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(config.slug)
+      || typeof config.repository!=='string' || !/^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(config.repository)) {
+    gFail(503,'已有 GitHub 应用的配置不完整。');
+  }
+  return config;
+}
+
+function gCompatibleArchive(app,config) {
+  return !app || (app.app_id===String(config.app_id) && app.slug===config.slug &&
+    (!app.installation || app.installation===String(config.installation)) &&
+    (!app.repo_id || app.repo_id===config.repo_id) && (!app.repository || app.repository.toLowerCase()===config.repository.toLowerCase()));
+}
+
+async function gReadPem(req) {
+  if (!/^text\/plain(?:\s*;|$)/i.test(req.headers.get('Content-Type')||'')) gFail(415,'请选择应用的 PEM 私钥文件。');
+  const maximum=16384;
+  if (Number(req.headers.get('Content-Length'))>maximum) gFail(413,'私钥文件最大为 16 KiB。');
+  const reader=req.body?.getReader();
+  if (!reader) gFail(400,'请选择私钥文件。');
+  let total=0, pem='';
+  const decoder=new TextDecoder();
+  while (true) {
+    const {value,done}=await reader.read();
+    if (done) break;
+    total+=value.byteLength;
+    if (total>maximum) {await reader.cancel();gFail(413,'私钥文件最大为 16 KiB。');}
+    pem+=decoder.decode(value,{stream:true});
+  }
+  pem=(pem+decoder.decode()).trim();
+  if (!/^-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----[\r\n]+[A-Za-z\d+/=\r\n]+-----END \1-----$/.test(pem)) {
+    gFail(400,'请选择 GitHub 生成的 RSA 私钥文件。');
+  }
+  return pem;
+}
+
+async function gOwner(req,env,session) {
   const auth=req.headers.get('Authorization');
   if (!session || auth) {
     if (!auth?.startsWith('Bearer ')) gFail(401,'请使用照片墙主人的邮箱和密码登录。');
@@ -223,6 +265,58 @@ async function gStart(req,env,url,session) {
       if (account.role!=='owner') gFail(403,'只有照片墙主人可以管理备份仓库。');
     }
   }
+}
+
+async function gImportArchive(req,env,ctx,session) {
+  await gOwner(req,env,session);
+  const config=gConfiguredArchive(env);
+  if (!config) gFail(404,'此照片墙尚未配置已有 GitHub 应用。');
+  if (!env.BACKUP_CIPHER_KEY) gFail(503,'仓库连接还未配置。');
+  const existing=await gApp(env);
+  if (!gCompatibleArchive(existing,config)) gFail(409,'已绑定其他应用或仓库。');
+  const pem=await gReadPem(req);
+  const appId=String(config.app_id);
+  let jwt;
+  try {jwt=await gSignJwt(pem,appId);} catch {gFail(400,'无法读取此 RSA 私钥，请选择 GitHub 生成的 PEM 文件。');}
+  const app=await gCall('/app',jwt);
+  const owner=config.repository.split('/')[0].toLowerCase();
+  if (app.id!==config.app_id || app.slug!==config.slug || !Number.isSafeInteger(app.owner?.id) ||
+      app.owner?.login?.toLowerCase()!==owner) gFail(403,'私钥与照片墙的 GitHub 应用不匹配。');
+  const installation=await gCall('/app/installations/'+config.installation,jwt);
+  if (installation.id!==config.installation || installation.app_id!==app.id || installation.account?.id!==app.owner.id ||
+      installation.account?.login?.toLowerCase()!==owner || installation.repository_selection!=='selected' ||
+      installation.suspended_at || installation.permissions?.contents!=='write') {
+    gFail(403,'请在指定的 GitHub 安装中选择照片仓库，并授予内容写入权限。');
+  }
+  const access=await gCall('/app/installations/'+config.installation+'/access_tokens',jwt,'POST',{
+    repository_ids:[config.repo_id],permissions:{contents:'write'}
+  });
+  if (!access.token || access.permissions?.contents!=='write') gFail(403,'GitHub 未授予此仓库写入权限。');
+  const list=await gCall('/installation/repositories?per_page=2',access.token);
+  const repo=list.repositories?.[0];
+  if (list.total_count!==1 || list.repositories?.length!==1 || repo?.id!==config.repo_id ||
+      repo.owner?.id!==app.owner.id || repo.full_name?.toLowerCase()!==config.repository.toLowerCase() || !isPrivateBackupRepo(repo)) {
+    gFail(403,'请确认此应用仅获准写入指定的私有照片仓库。');
+  }
+  const sealed=await gCrypt(env,'encrypt',pem,appId);
+  const bound=await env.WALL_DB.prepare(`INSERT INTO wall_github_app(slot,app_id,slug,owner,secret,installation,repository,repo_id)
+    VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(slot) DO UPDATE SET secret=excluded.secret,installation=excluded.installation,
+    repository=excluded.repository,repo_id=excluded.repo_id WHERE wall_github_app.app_id=excluded.app_id
+    AND wall_github_app.owner=excluded.owner AND wall_github_app.slug=excluded.slug
+    AND (wall_github_app.installation IS NULL OR wall_github_app.installation=excluded.installation)
+    AND (wall_github_app.repo_id IS NULL OR wall_github_app.repo_id=excluded.repo_id)
+    AND (wall_github_app.repository IS NULL OR lower(wall_github_app.repository)=lower(excluded.repository)) RETURNING repository`)
+    .bind(appId,app.slug,String(app.owner.id),sealed,String(installation.id),repo.full_name,repo.id).first();
+  if (!bound) gFail(409,'已绑定其他应用或仓库。');
+  gCache.delete(env.WALL_DB);
+  if (ctx.waitUntil) ctx.waitUntil(resolveGitHubEnv(env).then(e=>syncPending(e,true)).catch(()=>{}));
+  return gJson({action:'connected',repository:bound.repository});
+}
+
+async function gStart(req,env,url,session) {
+  if (!env.BACKUP_CIPHER_KEY) gFail(503,'仓库连接还未配置。');
+  let cookie;
+  await gOwner(req,env,session);
   if (!session) {
     const token=gRandom();
     session={id:await gHash('backup-v2/'+token)};
@@ -232,8 +326,13 @@ async function gStart(req,env,url,session) {
     cookie=gSessions+'='+token+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600';
   }
   const app=await gApp(env);
+  const config=gConfiguredArchive(env);
+  if (config && !gCompatibleArchive(app,config)) gFail(409,'已绑定其他 GitHub 应用或仓库。');
   let instruction;
-  if (app?.repository) instruction={action:'connected',repository:app.repository};
+  if (app?.repository) instruction={action:'connected',repository:app.repository,...(config?{slug:config.slug}:{})};
+  else if (config) {
+    instruction={action:'reuse',slug:config.slug,repository:config.repository};
+  }
   else if (app?.installation) instruction={action:'select'};
   else if (app) instruction={action:'install',url:gInstallation(app.slug,await gIssue(env,session,'install'))};
   else {
@@ -268,6 +367,7 @@ export async function handleGitHubSetup(req,env,ctx={}) {
     if (req.method==='POST' && req.headers.get('Origin')!==url.origin) gFail(403,'请从照片墙的设置页操作。');
     const session=await gSession(req,env);
     if (path==='/api/admin/github/start' && req.method==='POST') return await gStart(req,env,url,session);
+    if (path==='/api/admin/github/import' && req.method==='POST') return await gImportArchive(req,env,ctx,session);
     if (!session) gFail(401,'设置会话已结束，请重新使用照片墙主人的邮箱和密码登录。');
     if (req.headers.has('Authorization')) gFail(403,'请从照片墙的设置页继续操作。');
     if (path==='/github/created' && req.method==='GET') {

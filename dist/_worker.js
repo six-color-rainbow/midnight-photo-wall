@@ -1,5 +1,5 @@
-const connectHtml="<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><title>连接 GitHub · 双人照片墙</title>\n<style>\n*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:20px;background:#271f1d;color:#362a25;font:17px/1.7 system-ui,sans-serif}main{width:min(100%,490px);background:#f6eedf;border-radius:7px;padding:clamp(24px,6vw,44px);box-shadow:0 12px 45px #120c09aa}h1{font:600 1.55rem/1.3 Georgia,serif;margin:0 0 1rem}p{margin:0 0 1rem}a{color:#754821;text-underline-offset:.2em}button,select,input{font:inherit;padding:.55rem .9rem;border-radius:4px;border:1px solid #694c39}input{display:block;width:100%;margin:.15rem 0 .75rem;background:#fffaf2}select{width:100%;background:#fffaf2;margin:.55rem 0 .8rem}button{background:#432c23;color:#fffaf2;cursor:pointer}button:disabled{opacity:.55;cursor:wait}input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #906938;outline-offset:3px}.minor{background:transparent;color:#4a3529;margin-right:.5rem;padding:.25rem .5rem}.extras{font-size:.9rem;margin-top:1.4rem}#pages{margin:.3rem 0 1rem}#error{color:#853722;white-space:pre-wrap}form[hidden],button[hidden],p[hidden],section[hidden],div[hidden]{display:none}\n</style></head><body><main><h1>连接 GitHub 仓库</h1>\n<p id=\"intro\">在 GitHub 登录并创建照片墙专用的私人应用。安装时，选择用于保存照片和题字的私有仓库。</p>\n<p id=\"error\" role=\"alert\"></p><p id=\"report\" role=\"status\"></p>\n<form id=\"login\" method=\"post\" action=\"/connect\" hidden>\n<label for=\"email\">照片墙主人邮箱</label><input type=\"email\" id=\"email\" autocomplete=\"username\" required>\n<label for=\"password\">照片墙密码</label><input type=\"password\" id=\"password\" autocomplete=\"current-password\" required>\n<button id=\"sign\" type=\"submit\">登录并连接仓库</button>\n</form>\n<button id=\"start\" type=\"button\">前往 GitHub 授权</button>\n<section id=\"choose\" hidden><label for=\"repos\">选择私有备份仓库</label><select id=\"repos\"></select><div id=\"pages\" hidden><button id=\"prev\" class=\"minor\" type=\"button\">上一页</button><button id=\"next\" class=\"minor\" type=\"button\">下一页</button></div><button id=\"bind\" type=\"button\">保存到这个仓库</button></section>\n<p class=\"extras\" id=\"links\"><a href=\"https://github.com/new\" target=\"_blank\" rel=\"noopener noreferrer\">新建 GitHub 仓库</a> · <a href=\"https://github.com/settings/installations\" target=\"_blank\" rel=\"noopener noreferrer\">管理安装权限</a></p>\n<noscript>请启用 JavaScript 后连接仓库。</noscript></main><script>\n(() => {\n  const byId=id=>document.getElementById(id);\n  let admin=new URLSearchParams(location.hash.slice(1)).get('admin');\n  if (location.hash) history.replaceState(null,'',location.pathname+location.search);\n  let nextStep, preparedAt=0, retryTimer;\n  let page=1;\n  const start=byId('start'),choose=byId('choose'),bind=byId('bind'),repos=byId('repos');\n  const intro=byId('intro'),err=byId('error'),report=byId('report');\n  const setError=message=>{err.textContent=message;};\n  async function api(name,method='GET',payload) {\n    const res=await fetch('/api/admin/github/'+name,{\n      method,credentials:'same-origin',cache:'no-store',\n      headers:{...(admin?{Authorization:'Bearer '+admin}:{}),...(payload?{'Content-Type':'application/json'}:{})},\n      body:payload?JSON.stringify(payload):undefined\n    });\n    const data=await res.json();\n    if (!res.ok) {\n      const error=new Error(data.error||'操作未完成，请重试。');\n      if (res.status===401 || (res.status===403 && admin)) {\n        admin=null;byId('login').hidden=false;start.hidden=true;choose.hidden=true;\n      }\n      if (res.status===429 && Number.isFinite(data.retryAt)) error.retryAt=data.retryAt;\n      throw error;\n    }\n    return data;\n  }\n  function connected(name) {\n    intro.textContent='新的照片与题字会自动保存到 '+name+'。之前等待备份的照片也会在照片墙下次同步时补上。';\n    report.textContent='备份仓库已连接。';\n    choose.hidden=start.hidden=byId('links').hidden=true;\n    setError('');\n  }\n  function describe() {\n    const o=repos.selectedOptions[0];\n    bind.disabled=!o?.value || o.disabled;\n  }\n  async function list(p=1) {\n    setError('');report.textContent='正在读取已授权仓库…';\n    try {\n      const result=await api('repos?page='+p);\n      page=p;\n      choose.hidden=false;start.hidden=true;\n      intro.textContent='确认要保存照片的仓库。若还没有合适的仓库，可先在 GitHub 创建私有仓库，再更新安装权限。';\n      repos.replaceChildren(new Option('请选择仓库',''));\n      for (const item of result.repos) {\n        const option=new Option(item.name+(item.private===true?'（私有）':'（非私有，无法选择）'),String(item.id));\n        option.disabled=item.private!==true;\n        repos.add(option);\n      }\n      byId('pages').hidden=page===1&&!result.hasNext;\n      byId('prev').disabled=page===1;byId('next').disabled=!result.hasNext;\n      report.textContent=result.repos.some(item=>item.private===true)?'':'本页没有已授权的私有仓库。更新安装权限后，请刷新此页。';\n      describe();\n    } catch(e) { report.textContent='';setError(e.message);start.hidden=false;start.textContent='重新读取仓库'; }\n  }\n  async function prepare() {\n    clearTimeout(retryTimer);\n    start.disabled=true;start.hidden=false;byId('login').hidden=true;setError('');report.textContent='正在检查仓库连接…';\n    let waiting=false;\n    try {\n      const info=await api('start','POST');\n      admin=null;\n      history.replaceState(null,'',location.pathname);\n      nextStep=info;\n      preparedAt=Date.now();\n      if(info.action==='connected') return connected(info.repository);\n      if(info.action==='select') return await list();\n      start.textContent=info.action==='install'?'继续安装到 GitHub':'前往 GitHub 授权';\n      report.textContent=info.action==='install'?'应用已创建，请继续选择仓库。':'已连接 GitHub，可以开始授权。';\n    } catch(e) {\n      nextStep=null;report.textContent='';setError(e.message);start.textContent='重新检查连接';\n      const delay=e.retryAt-Date.now();\n      if (delay>0 && delay<=24*60*60*1000) {\n        waiting=true;\n        const time=new Date(e.retryAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});\n        report.textContent='页面会在 '+time+' 后自动检查。';\n        retryTimer=setTimeout(prepare,delay+1500);\n      }\n    } finally {start.disabled=waiting;}\n  }\n  start.onclick=async()=>{\n    if(!nextStep || Date.now()-preparedAt>30*60*1000 || nextStep.action==='select') await prepare();\n    if(!nextStep) return;\n    if(nextStep.action==='install') return location.assign(nextStep.url);\n    if(nextStep.action==='register') {\n      start.disabled=true;\n      const f=document.createElement('form');f.method='POST';f.action=nextStep.url;f.target='_self';\n      const input=document.createElement('input');input.type='hidden';input.name='manifest';input.value=JSON.stringify(nextStep.manifest);\n      f.append(input);document.body.append(f);f.submit();\n    }\n  };\n  byId('login').onsubmit=async event=>{\n    event.preventDefault();\n    const button=byId('sign'),password=byId('password');\n    button.disabled=true;setError('');\n    try {\n      const response=await fetch('/api/pages/login',{method:'POST',credentials:'same-origin',cache:'no-store',\n        headers:{'Content-Type':'application/json'},body:JSON.stringify({email:byId('email').value.trim(),password:password.value})});\n      const data=await response.json();\n      if (!response.ok) throw new Error(data.error||'登录失败，请重试。');\n      if (data.role!=='owner' || !data.token) throw new Error('只有照片墙主人可以管理备份仓库。');\n      admin=data.token;\n      await prepare();\n    } catch(e){setError(e.message);} finally{password.value='';button.disabled=false;}\n  };\n  repos.onchange=describe;\n  byId('prev').onclick=()=>list(page-1);byId('next').onclick=()=>list(page+1);\n  bind.onclick=async()=>{\n    if (!repos.value || repos.selectedOptions[0]?.disabled) return;\n    bind.disabled=true;setError('');\n    try {const info=await api('bind','POST',{id:Number(repos.value)});connected(info.repository);}\n    catch(e){setError(e.message);}finally{describe();}\n  };\n  const query=new URLSearchParams(location.search);\n  if(query.has('error')) {\n    setError(query.get('error'));start.textContent='重新连接 GitHub';\n  } else {\n    prepare();\n  }\n})();\n</script></body></html>\n";
-const connectPolicy="default-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; form-action 'self' https://github.com; script-src 'sha256-xqQwY038Yw5ZWeTOTJ2ggv0HM317Zccz7F1k6smHTyc='; style-src 'sha256-VPscYxaIeZ0fXaAgE+1IYdgoG0JsFjp5X7X7zJsKUvg='";
+const connectHtml="<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><title>连接 GitHub · 双人照片墙</title>\n<style>\n*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:20px;background:#271f1d;color:#362a25;font:17px/1.7 system-ui,sans-serif}main{width:min(100%,490px);background:#f6eedf;border-radius:7px;padding:clamp(24px,6vw,44px);box-shadow:0 12px 45px #120c09aa}h1{font:600 1.55rem/1.3 Georgia,serif;margin:0 0 1rem}p{margin:0 0 1rem}a{color:#754821;text-underline-offset:.2em}button,select,input{font:inherit;padding:.55rem .9rem;border-radius:4px;border:1px solid #694c39}input{display:block;width:100%;margin:.15rem 0 .75rem;background:#fffaf2}select{width:100%;background:#fffaf2;margin:.55rem 0 .8rem}button{background:#432c23;color:#fffaf2;cursor:pointer}button:disabled{opacity:.55;cursor:wait}input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #906938;outline-offset:3px}.minor{background:transparent;color:#4a3529;margin-right:.5rem;padding:.25rem .5rem}.extras{font-size:.9rem;margin-top:1.4rem}#pages{margin:.3rem 0 1rem}#error{color:#853722;white-space:pre-wrap}form[hidden],button[hidden],p[hidden],section[hidden],div[hidden]{display:none}\n</style></head><body><main><h1>连接 GitHub 仓库</h1>\n<p id=\"intro\">使用照片墙主人的邮箱登录，连接保存照片和题字的私有 GitHub 仓库。</p>\n<p id=\"error\" role=\"alert\"></p><p id=\"report\" role=\"status\"></p>\n<form id=\"login\" method=\"post\" action=\"/connect\" hidden>\n<label for=\"email\">照片墙主人邮箱</label><input type=\"email\" id=\"email\" autocomplete=\"username\" required>\n<label for=\"password\">照片墙密码</label><input type=\"password\" id=\"password\" autocomplete=\"current-password\" required>\n<button id=\"sign\" type=\"submit\">登录并连接仓库</button>\n</form>\n<button id=\"start\" type=\"button\">前往 GitHub 授权</button>\n<button id=\"renew\" class=\"minor\" type=\"button\" hidden>更新应用私钥</button>\n<form id=\"reuse\" method=\"post\" action=\"/connect\" hidden>\n<p>打开<a id=\"app-settings\" target=\"_blank\" rel=\"noopener noreferrer\">已有应用的 GitHub 设置</a>，在 Private keys 下点击 Generate a private key，为这面照片墙额外生成一把私钥。</p>\n<label for=\"pem\">选择刚下载的 .pem 文件</label><input id=\"pem\" type=\"file\" accept=\".pem\" required>\n<button id=\"import-key\" type=\"submit\">连接私有照片仓库</button>\n</form>\n<section id=\"choose\" hidden><label for=\"repos\">选择私有备份仓库</label><select id=\"repos\"></select><div id=\"pages\" hidden><button id=\"prev\" class=\"minor\" type=\"button\">上一页</button><button id=\"next\" class=\"minor\" type=\"button\">下一页</button></div><button id=\"bind\" type=\"button\">保存到这个仓库</button></section>\n<p class=\"extras\" id=\"links\"><a href=\"https://github.com/new\" target=\"_blank\" rel=\"noopener noreferrer\">新建 GitHub 仓库</a> · <a href=\"https://github.com/settings/installations\" target=\"_blank\" rel=\"noopener noreferrer\">管理安装权限</a></p>\n<noscript>请启用 JavaScript 后连接仓库。</noscript></main><script>\n(() => {\n  const byId=id=>document.getElementById(id);\n  let admin=new URLSearchParams(location.hash.slice(1)).get('admin');\n  if (location.hash) history.replaceState(null,'',location.pathname+location.search);\n  let nextStep, preparedAt=0, retryTimer;\n  let page=1;\n  const start=byId('start'),choose=byId('choose'),bind=byId('bind'),repos=byId('repos');\n  const intro=byId('intro'),err=byId('error'),report=byId('report');\n  const setError=message=>{err.textContent=message;};\n  async function api(name,method='GET',payload) {\n    const res=await fetch('/api/admin/github/'+name,{\n      method,credentials:'same-origin',cache:'no-store',\n      headers:{...(admin?{Authorization:'Bearer '+admin}:{}),...(payload?{'Content-Type':'application/json'}:{})},\n      body:payload?JSON.stringify(payload):undefined\n    });\n    const data=await res.json();\n    if (!res.ok) {\n      const error=new Error(data.error||'操作未完成，请重试。');\n      if (res.status===401 || (res.status===403 && admin)) {\n        admin=null;byId('login').hidden=false;start.hidden=true;choose.hidden=true;byId('reuse').hidden=true;\n      }\n      if (res.status===429 && Number.isFinite(data.retryAt)) error.retryAt=data.retryAt;\n      throw error;\n    }\n    return data;\n  }\n  function showReuse(slug,name){\n    byId('app-settings').href='https://github.com/settings/apps/'+encodeURIComponent(slug);\n    intro.textContent='将已有 GitHub 应用连接到私有照片仓库 '+name+'。';\n    report.textContent='';\n    byId('reuse').hidden=false;\n    start.hidden=choose.hidden=byId('links').hidden=byId('renew').hidden=true;\n  }\n  function connected(name,slug) {\n    intro.textContent='新的照片与题字会自动保存到 '+name+'。之前等待备份的照片也会在照片墙下次同步时补上。';\n    report.textContent='备份仓库已连接。';\n    choose.hidden=start.hidden=byId('links').hidden=byId('reuse').hidden=true;\n    byId('renew').hidden=!slug;\n    if(slug) byId('renew').onclick=()=>showReuse(slug,name);\n    setError('');\n  }\n  function describe() {\n    const o=repos.selectedOptions[0];\n    bind.disabled=!o?.value || o.disabled;\n  }\n  async function list(p=1) {\n    setError('');report.textContent='正在读取已授权仓库…';\n    try {\n      const result=await api('repos?page='+p);\n      page=p;\n      choose.hidden=false;start.hidden=true;\n      intro.textContent='确认要保存照片的仓库。若还没有合适的仓库，可先在 GitHub 创建私有仓库，再更新安装权限。';\n      repos.replaceChildren(new Option('请选择仓库',''));\n      for (const item of result.repos) {\n        const option=new Option(item.name+(item.private===true?'（私有）':'（非私有，无法选择）'),String(item.id));\n        option.disabled=item.private!==true;\n        repos.add(option);\n      }\n      byId('pages').hidden=page===1&&!result.hasNext;\n      byId('prev').disabled=page===1;byId('next').disabled=!result.hasNext;\n      report.textContent=result.repos.some(item=>item.private===true)?'':'本页没有已授权的私有仓库。更新安装权限后，请刷新此页。';\n      describe();\n    } catch(e) { report.textContent='';setError(e.message);start.hidden=false;start.textContent='重新读取仓库'; }\n  }\n  async function prepare() {\n    clearTimeout(retryTimer);\n    start.disabled=true;start.hidden=false;byId('login').hidden=true;setError('');report.textContent='正在检查仓库连接…';\n    let waiting=false;\n    try {\n      const info=await api('start','POST');\n      admin=null;\n      history.replaceState(null,'',location.pathname);\n      nextStep=info;\n      preparedAt=Date.now();\n      if(info.action==='connected') return connected(info.repository,info.slug);\n      if(info.action==='reuse') return showReuse(info.slug,info.repository);\n      if(info.action==='select') return await list();\n      start.textContent=info.action==='install'?'继续安装到 GitHub':'前往 GitHub 授权';\n      report.textContent=info.action==='install'?'应用已创建，请继续选择仓库。':'已连接 GitHub，可以开始授权。';\n    } catch(e) {\n      nextStep=null;report.textContent='';setError(e.message);start.textContent='重新检查连接';\n      const delay=e.retryAt-Date.now();\n      if (delay>0 && delay<=24*60*60*1000) {\n        waiting=true;\n        const time=new Date(e.retryAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});\n        report.textContent='页面会在 '+time+' 后自动检查。';\n        retryTimer=setTimeout(prepare,delay+1500);\n      }\n    } finally {start.disabled=waiting;}\n  }\n  start.onclick=async()=>{\n    if(!nextStep || Date.now()-preparedAt>30*60*1000 || nextStep.action==='select') await prepare();\n    if(!nextStep) return;\n    if(nextStep.action==='install') return location.assign(nextStep.url);\n    if(nextStep.action==='register') {\n      start.disabled=true;\n      const f=document.createElement('form');f.method='POST';f.action=nextStep.url;f.target='_self';\n      const input=document.createElement('input');input.type='hidden';input.name='manifest';input.value=JSON.stringify(nextStep.manifest);\n      f.append(input);document.body.append(f);f.submit();\n    }\n  };\n  byId('login').onsubmit=async event=>{\n    event.preventDefault();\n    const button=byId('sign'),password=byId('password');\n    button.disabled=true;setError('');\n    try {\n      const response=await fetch('/api/pages/login',{method:'POST',credentials:'same-origin',cache:'no-store',\n        headers:{'Content-Type':'application/json'},body:JSON.stringify({email:byId('email').value.trim(),password:password.value})});\n      const data=await response.json();\n      if (!response.ok) throw new Error(data.error||'登录失败，请重试。');\n      if (data.role!=='owner' || !data.token) throw new Error('只有照片墙主人可以管理备份仓库。');\n      admin=data.token;\n      await prepare();\n    } catch(e){setError(e.message);} finally{password.value='';button.disabled=false;}\n  };\n  byId('reuse').onsubmit=async event=>{\n    event.preventDefault();\n    const input=byId('pem'),button=byId('import-key'),file=input.files[0];\n    if(!file || file.size===0 || file.size>16384){setError('请选择 16 KiB 以内的 GitHub 应用私钥。');return;}\n    button.disabled=true;setError('');report.textContent='正在核实 GitHub 应用和私有仓库…';\n    try {\n      const response=await fetch('/api/admin/github/import',{method:'POST',credentials:'same-origin',cache:'no-store',\n        redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'text/plain'},body:file});\n      const data=await response.json();\n      if (!response.ok) {\n        if(response.status===401){byId('reuse').hidden=true;byId('login').hidden=false;}\n        throw new Error(data.error||'连接未完成，请重试。');\n      }\n      connected(data.repository,nextStep?.slug);\n    } catch(e){report.textContent='';setError(e.message);} finally {input.value='';button.disabled=false;}\n  };\n  repos.onchange=describe;\n  byId('prev').onclick=()=>list(page-1);byId('next').onclick=()=>list(page+1);\n  bind.onclick=async()=>{\n    if (!repos.value || repos.selectedOptions[0]?.disabled) return;\n    bind.disabled=true;setError('');\n    try {const info=await api('bind','POST',{id:Number(repos.value)});connected(info.repository);}\n    catch(e){setError(e.message);}finally{describe();}\n  };\n  const query=new URLSearchParams(location.search);\n  if(query.has('error')) {\n    setError(query.get('error'));start.textContent='重新连接 GitHub';\n  } else {\n    prepare();\n  }\n})();\n</script></body></html>\n";
+const connectPolicy="default-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self'; form-action 'self' https://github.com; script-src 'sha256-r4ScxQR1qq2cRWCM3gs+9R6vGjwy11HNeg7yYWguym8='; style-src 'sha256-VPscYxaIeZ0fXaAgE+1IYdgoG0JsFjp5X7X7zJsKUvg='";
 const MAX_IMAGE = 8 * 1024 * 1024;
 const MAX_REQUEST = MAX_IMAGE + 64 * 1024;
 const FONTS = new Set(['pen', 'brush', 'playful']);
@@ -716,6 +716,9 @@ function gDer(tag, bytes) {
 }
 async function gJwt(env, app) {
   const pem = await gCrypt(env,'decrypt',app.secret,app.app_id);
+  return gSignJwt(pem,app.app_id);
+}
+async function gSignJwt(pem,appId) {
   let der = gUn64(pem.replace(/-----[^-]+-----|\s/g,''));
   if (pem.includes('BEGIN RSA PRIVATE KEY')) {
     // GitHub returns PKCS#1. Wrap its RSA key in a PKCS#8 PrivateKeyInfo for Web Crypto.
@@ -725,7 +728,7 @@ async function gJwt(env, app) {
   const key=await crypto.subtle.importKey('pkcs8',der,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
   const now=Math.floor(Date.now()/1000);
   const header=gB64url(gEncoder.encode(JSON.stringify({alg:'RS256',typ:'JWT'})));
-  const payload=gB64url(gEncoder.encode(JSON.stringify({iat:now-60,exp:now+540,iss:app.app_id})));
+  const payload=gB64url(gEncoder.encode(JSON.stringify({iat:now-60,exp:now+540,iss:appId})));
   const signed=header+'.'+payload;
   return signed+'.'+gB64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,gEncoder.encode(signed)));
 }
@@ -818,9 +821,48 @@ function gRetryConversion(error) {
   return new Response(html,{status:429, headers:{...gSecurity,...gRetryHeaders(error),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"}});
 }
 function gInstallation(slug,state) { return 'https://github.com/apps/'+encodeURIComponent(slug)+'/installations/new?state='+state; }
-async function gStart(req,env,url,session) {
-  if (!env.BACKUP_CIPHER_KEY) gFail(503,'仓库连接还未配置。');
-  let cookie;
+
+function gConfiguredArchive(env) {
+  if (!env.ARCHIVE_APP_CONFIG) return null;
+  let config;
+  try {config=typeof env.ARCHIVE_APP_CONFIG==='string' ? JSON.parse(env.ARCHIVE_APP_CONFIG) : env.ARCHIVE_APP_CONFIG;} catch {}
+  const ids=[config?.app_id,config?.installation,config?.repo_id];
+  if (!ids.every(id=>Number.isSafeInteger(id)&&id>0) || typeof config?.slug!=='string' || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(config.slug)
+      || typeof config.repository!=='string' || !/^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(config.repository)) {
+    gFail(503,'已有 GitHub 应用的配置不完整。');
+  }
+  return config;
+}
+
+function gCompatibleArchive(app,config) {
+  return !app || (app.app_id===String(config.app_id) && app.slug===config.slug &&
+    (!app.installation || app.installation===String(config.installation)) &&
+    (!app.repo_id || app.repo_id===config.repo_id) && (!app.repository || app.repository.toLowerCase()===config.repository.toLowerCase()));
+}
+
+async function gReadPem(req) {
+  if (!/^text\/plain(?:\s*;|$)/i.test(req.headers.get('Content-Type')||'')) gFail(415,'请选择应用的 PEM 私钥文件。');
+  const maximum=16384;
+  if (Number(req.headers.get('Content-Length'))>maximum) gFail(413,'私钥文件最大为 16 KiB。');
+  const reader=req.body?.getReader();
+  if (!reader) gFail(400,'请选择私钥文件。');
+  let total=0, pem='';
+  const decoder=new TextDecoder();
+  while (true) {
+    const {value,done}=await reader.read();
+    if (done) break;
+    total+=value.byteLength;
+    if (total>maximum) {await reader.cancel();gFail(413,'私钥文件最大为 16 KiB。');}
+    pem+=decoder.decode(value,{stream:true});
+  }
+  pem=(pem+decoder.decode()).trim();
+  if (!/^-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----[\r\n]+[A-Za-z\d+/=\r\n]+-----END \1-----$/.test(pem)) {
+    gFail(400,'请选择 GitHub 生成的 RSA 私钥文件。');
+  }
+  return pem;
+}
+
+async function gOwner(req,env,session) {
   const auth=req.headers.get('Authorization');
   if (!session || auth) {
     if (!auth?.startsWith('Bearer ')) gFail(401,'请使用照片墙主人的邮箱和密码登录。');
@@ -832,6 +874,58 @@ async function gStart(req,env,url,session) {
       if (account.role!=='owner') gFail(403,'只有照片墙主人可以管理备份仓库。');
     }
   }
+}
+
+async function gImportArchive(req,env,ctx,session) {
+  await gOwner(req,env,session);
+  const config=gConfiguredArchive(env);
+  if (!config) gFail(404,'此照片墙尚未配置已有 GitHub 应用。');
+  if (!env.BACKUP_CIPHER_KEY) gFail(503,'仓库连接还未配置。');
+  const existing=await gApp(env);
+  if (!gCompatibleArchive(existing,config)) gFail(409,'已绑定其他应用或仓库。');
+  const pem=await gReadPem(req);
+  const appId=String(config.app_id);
+  let jwt;
+  try {jwt=await gSignJwt(pem,appId);} catch {gFail(400,'无法读取此 RSA 私钥，请选择 GitHub 生成的 PEM 文件。');}
+  const app=await gCall('/app',jwt);
+  const owner=config.repository.split('/')[0].toLowerCase();
+  if (app.id!==config.app_id || app.slug!==config.slug || !Number.isSafeInteger(app.owner?.id) ||
+      app.owner?.login?.toLowerCase()!==owner) gFail(403,'私钥与照片墙的 GitHub 应用不匹配。');
+  const installation=await gCall('/app/installations/'+config.installation,jwt);
+  if (installation.id!==config.installation || installation.app_id!==app.id || installation.account?.id!==app.owner.id ||
+      installation.account?.login?.toLowerCase()!==owner || installation.repository_selection!=='selected' ||
+      installation.suspended_at || installation.permissions?.contents!=='write') {
+    gFail(403,'请在指定的 GitHub 安装中选择照片仓库，并授予内容写入权限。');
+  }
+  const access=await gCall('/app/installations/'+config.installation+'/access_tokens',jwt,'POST',{
+    repository_ids:[config.repo_id],permissions:{contents:'write'}
+  });
+  if (!access.token || access.permissions?.contents!=='write') gFail(403,'GitHub 未授予此仓库写入权限。');
+  const list=await gCall('/installation/repositories?per_page=2',access.token);
+  const repo=list.repositories?.[0];
+  if (list.total_count!==1 || list.repositories?.length!==1 || repo?.id!==config.repo_id ||
+      repo.owner?.id!==app.owner.id || repo.full_name?.toLowerCase()!==config.repository.toLowerCase() || !isPrivateBackupRepo(repo)) {
+    gFail(403,'请确认此应用仅获准写入指定的私有照片仓库。');
+  }
+  const sealed=await gCrypt(env,'encrypt',pem,appId);
+  const bound=await env.WALL_DB.prepare(`INSERT INTO wall_github_app(slot,app_id,slug,owner,secret,installation,repository,repo_id)
+    VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(slot) DO UPDATE SET secret=excluded.secret,installation=excluded.installation,
+    repository=excluded.repository,repo_id=excluded.repo_id WHERE wall_github_app.app_id=excluded.app_id
+    AND wall_github_app.owner=excluded.owner AND wall_github_app.slug=excluded.slug
+    AND (wall_github_app.installation IS NULL OR wall_github_app.installation=excluded.installation)
+    AND (wall_github_app.repo_id IS NULL OR wall_github_app.repo_id=excluded.repo_id)
+    AND (wall_github_app.repository IS NULL OR lower(wall_github_app.repository)=lower(excluded.repository)) RETURNING repository`)
+    .bind(appId,app.slug,String(app.owner.id),sealed,String(installation.id),repo.full_name,repo.id).first();
+  if (!bound) gFail(409,'已绑定其他应用或仓库。');
+  gCache.delete(env.WALL_DB);
+  if (ctx.waitUntil) ctx.waitUntil(resolveGitHubEnv(env).then(e=>syncPending(e,true)).catch(()=>{}));
+  return gJson({action:'connected',repository:bound.repository});
+}
+
+async function gStart(req,env,url,session) {
+  if (!env.BACKUP_CIPHER_KEY) gFail(503,'仓库连接还未配置。');
+  let cookie;
+  await gOwner(req,env,session);
   if (!session) {
     const token=gRandom();
     session={id:await gHash('backup-v2/'+token)};
@@ -841,8 +935,13 @@ async function gStart(req,env,url,session) {
     cookie=gSessions+'='+token+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600';
   }
   const app=await gApp(env);
+  const config=gConfiguredArchive(env);
+  if (config && !gCompatibleArchive(app,config)) gFail(409,'已绑定其他 GitHub 应用或仓库。');
   let instruction;
-  if (app?.repository) instruction={action:'connected',repository:app.repository};
+  if (app?.repository) instruction={action:'connected',repository:app.repository,...(config?{slug:config.slug}:{})};
+  else if (config) {
+    instruction={action:'reuse',slug:config.slug,repository:config.repository};
+  }
   else if (app?.installation) instruction={action:'select'};
   else if (app) instruction={action:'install',url:gInstallation(app.slug,await gIssue(env,session,'install'))};
   else {
@@ -877,6 +976,7 @@ async function handleGitHubSetup(req,env,ctx={}) {
     if (req.method==='POST' && req.headers.get('Origin')!==url.origin) gFail(403,'请从照片墙的设置页操作。');
     const session=await gSession(req,env);
     if (path==='/api/admin/github/start' && req.method==='POST') return await gStart(req,env,url,session);
+    if (path==='/api/admin/github/import' && req.method==='POST') return await gImportArchive(req,env,ctx,session);
     if (!session) gFail(401,'设置会话已结束，请重新使用照片墙主人的邮箱和密码登录。');
     if (req.headers.has('Authorization')) gFail(403,'请从照片墙的设置页继续操作。');
     if (path==='/github/created' && req.method==='GET') {
