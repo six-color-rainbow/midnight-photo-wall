@@ -39,3 +39,16 @@ node --test test/*.test.mjs
 ```
 
 如果相邻目录存在 `../midnight-wall`，构建会从中原样复制五个运行模块及仓库设置页面。单独分发此目录时，构建使用随附的 `source/` 快照。也可用 `node build.mjs /path/to/midnight-wall` 指定源目录。上传 `dist/` 即可，测试、源码、数据库凭据均位于部署产物以外。
+
+## 在切换 GitHub Pages 前使用新后端
+
+要在独立后端域名直接注册及登录，可以把现有多文件 GitHub Pages 前端与后端合并成一个部署目录。在后端源码目录执行下列命令，将两个参数改为实际的目录路径。
+
+```sh
+node build.mjs
+node package-frontend.mjs /path/to/built/github-pages /path/to/new/deployment
+```
+
+上传新目录到同一个 Cloudflare Pages 项目。在其根地址打开相应的专属邀请链接，注册该后端的主人账号，然后从同一域名的 `/connect` 登录并绑定私有仓库。预览页的登录和照片请求都发往该页面自身的域名。确认后再为正式 GitHub Pages 前端配置新的后端地址。
+
+打包器只包含照片墙 HTML、前端脚本、样式、三个字体、字体许可和后端两个部署文件。每个公开文件都有内容校验。使用原先的双文件 `dist/` 部署时，根地址继续跳转至 `PAGES_URL`。
