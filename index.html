@@ -13,7 +13,7 @@
   <script src="./pages.js" defer></script>
   <script src="./wall.js" defer></script>
 </head>
-<body>
+<body class="signed-out">
   <header class="mast">
     <div class="mast-inner">
       <div class="brand"><span class="brand-disc" aria-hidden="true"></span><h1>我们的照片墙</h1></div>
@@ -33,9 +33,20 @@
       </div>
       <h2 id="state-title">正在打开照片墙…</h2>
       <p id="state-copy"></p>
-      <button type="button" class="add-button" id="pages-login" hidden>登录照片墙</button>
+<form id="account-form" class="account-form" hidden aria-labelledby="state-title">
+  <label for="account-email">邮箱</label>
+  <input id="account-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254">
+  <label for="account-password">密码</label>
+  <input id="account-password" name="password" type="password" autocomplete="current-password" required>
+  <p id="account-hint" hidden>设置 10 至 128 个字符的密码</p>
+  <p id="account-error" role="alert" hidden></p>
+  <button id="account-submit" class="save-button" type="submit">登录</button>
+  <button id="account-switch" type="button" hidden>已有账号？登录</button>
+</form>
+
     </section>
   </main>
+  <footer id="account-footer" class="wall-footer" hidden><button type="button" id="account-logout">退出登录</button></footer>
   <dialog id="add-dialog" aria-labelledby="dialog-title">
     <form id="photo-form">
       <div class="dialog-head"><h2 id="dialog-title">添加照片</h2><button type="button" class="close" id="cancel" aria-label="关闭">×</button></div>

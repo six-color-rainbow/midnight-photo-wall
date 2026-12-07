@@ -266,24 +266,38 @@ async function readMessage(response, fallback) {
   return typeof data.error === 'string' ? data.error : typeof data.message === 'string' ? data.message : fallback;
 }
 
+function lockWall(status) {
+  listRevision++;
+  wallClient?.releaseImages();
+  photoWall.replaceChildren();
+  if (deleteDialog.open) deleteDialog.close();
+  if (dialog.open) dialog.close();
+  if (wallClient && hasAccess) {
+    form.reset();
+    resetPreview();
+    $('notice').textContent = '';
+    $('notice').hidden = true;
+  }
+  savedList = null;
+  currentPhotos = [];
+  hasAccess = false;
+  initialPositioned = false;
+  openButton.disabled = true;
+  endSelection();
+  if (wallClient) {
+    const {title, copy} = wallClient.showAuth();
+    stateMessage(title, copy);
+  } else if (status === 401) stateMessage('请先登录照片墙', '请打开专属邀请链接，用你的成员邮箱注册或登录。');
+  else stateMessage('这是一面私人的照片墙', '当前账号还没有加入，请通过专属邀请链接接受邀请。');
+}
+
 async function loadPhotos(focusMonth = '') {
   const revision = ++listRevision;
   try {
     const response = await wallRequest('/api/photos', {cache: 'no-store', credentials: 'same-origin'});
     if (revision !== listRevision) return false;
     if (response.status === 401 || response.status === 403) {
-      wallClient?.releaseImages();
-      photoWall.replaceChildren();
-      savedList = null;
-      currentPhotos = [];
-      hasAccess = false;
-      openButton.disabled = true;
-      if (deleteDialog.open) deleteDialog.close();
-      if (dialog.open) dialog.close();
-      endSelection();
-      if (wallClient) stateMessage('登录我们的照片墙', wallClient.loginMessage());
-      else if (response.status === 401) stateMessage('请先登录照片墙', '请打开专属邀请链接，用你的成员邮箱注册或登录。');
-      else stateMessage('这是一面私人的照片墙', '当前账号还没有加入，请通过专属邀请链接接受邀请。');
+      lockWall(response.status);
       return false;
     }
     if (!response.ok) throw new Error(await readMessage(response, '网络连接中断，请稍后刷新页面。'));
@@ -291,6 +305,7 @@ async function loadPhotos(focusMonth = '') {
     if (revision !== listRevision) return false;
     if (!Array.isArray(data.photos)) throw new Error('照片列表暂时无法读取，请稍后刷新。');
     hasAccess = true;
+    wallClient?.showMember();
     openButton.disabled = false;
     renderPhotos(data.photos, focusMonth);
     return true;
@@ -415,8 +430,7 @@ form.addEventListener('submit', async (event) => {
     headers.set('Idempotency-Key', requestKey);
     const response = await wallRequest('/api/photos', {method: 'POST', body: data, headers, credentials: 'same-origin'});
     if (!response.ok) {
-      if (response.status === 401) throw new Error('登录已过期，请重新打开专属邀请链接，用成员邮箱登录。');
-      if (response.status === 403) throw new Error('当前账号没有编辑权限，请通过专属邀请链接接受邀请。');
+      if (response.status === 401 || response.status === 403) throw new Error('请登录有编辑权限的照片墙账号。');
       throw new Error(await readMessage(response, '照片未能保存，请稍后再试。'));
     }
     const result = await response.json().catch(() => ({}));
@@ -440,6 +454,9 @@ function refreshIfVisible() {
 }
 document.addEventListener('visibilitychange', refreshIfVisible);
 window.addEventListener('online', refreshIfVisible);
-if (wallClient) window.addEventListener('wall-login-required', () => loadPhotos());
+if (wallClient) {
+  window.addEventListener('wall-login-required', () => lockWall(401));
+  window.addEventListener('wall-session-changed', () => loadPhotos());
+}
 setInterval(() => { if (hasAccess) refreshIfVisible(); }, 45000);
 loadPhotos();
