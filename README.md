@@ -38,7 +38,7 @@ node build.mjs
 node --test test/*.test.mjs
 ```
 
-如果相邻目录存在 `../midnight-wall`，构建会从中原样复制五个运行模块及仓库设置页面。单独分发此目录时，构建使用随附的 `source/` 快照。也可用 `node build.mjs /path/to/midnight-wall` 指定源目录。上传 `dist/` 即可，测试、源码、数据库凭据均位于部署产物以外。
+默认构建读取此仓库版本控制中的 `source/`。五个运行模块与仓库设置页面都可以在这里维护。需要试用另一个工作副本时，可运行 `node build.mjs /path/to/project`，仅在本次构建中读取该目录的 `src/*.mjs` 和 `public/connect.html`。再次运行 `node build.mjs` 即可从当前仓库重新生成部署文件。部署时上传 `dist/`。
 
 ## 在切换 GitHub Pages 前使用新后端
 
